@@ -19,11 +19,11 @@ class ResearchConfig:
     horizon_rolling_period: int = 20
     bins: int = 5
     fac_shift: int | None = None
-    base_rate: float = 0.02,
-    fee_rate: float = 0.0003,
-    slippage_rate: float = 0.001,
-    tax_rate:float = 0.0,
-    tax_rate_direction: str = "sell",
+    base_rate: float = 0.02
+    fee_rate: float = 0.0003
+    slippage_rate: float = 0.001
+    tax_rate: float = 0.0
+    tax_rate_direction: str = "sell"
     overnight: str = "on"
 
 @dataclass
@@ -189,14 +189,15 @@ class FactorAnalyzer():
         self.rebalance_periods = self.research_cfg.rebalance_periods
         self.return_horizons = self.research_cfg.return_horizons
         self.horizon_rolling_period = self.research_cfg.horizon_rolling_period
-        self.base_rate =  self.research_cfg.base_rate[0]
+        _one = lambda v: v[0] if isinstance(v, (tuple, list)) else v
+        self.base_rate = _one(self.research_cfg.base_rate)
         self.overnight = self.research_cfg.overnight
         self.bins = self.research_cfg.bins
         self.fac_shift = self.research_cfg.fac_shift
-        self.fee_rate = self.research_cfg.fee_rate[0]
-        self.slippage_rate = self.research_cfg.slippage_rate[0]
-        self.tax_rate = self.research_cfg.tax_rate[0]
-        self.tax_rate_direction = self.research_cfg.tax_rate_direction[0]
+        self.fee_rate = _one(self.research_cfg.fee_rate)
+        self.slippage_rate = _one(self.research_cfg.slippage_rate)
+        self.tax_rate = _one(self.research_cfg.tax_rate)
+        self.tax_rate_direction = _one(self.research_cfg.tax_rate_direction)
         
         self.rank_ic = self.analysis_cfg.rank_ic
         self.log_scale = self.analysis_cfg.log_scale
@@ -534,7 +535,9 @@ class FactorAnalyzer():
     def calc_stats_for_period(self,args):
         period, base_df_path = args
         ###########################################贴标签分箱
-        df = _load_worker_df(base_df_path).clone()
+        df = _load_worker_df(base_df_path).clone().filter(
+            pl.col(self.factor_name).is_not_null() & ~pl.col(self.factor_name).is_nan()
+        )
         
         df = df.with_columns([
             pl.col(self.factor_name).rank("average", descending=False).over(self.trade_date_col).alias("rank"),
@@ -1059,9 +1062,11 @@ class FactorAnalyzer():
                      ])
                      .drop("^cost.*$"))
         
+        _pd_dates = self.base_df.select(pl.col(self.trade_date_col)).unique().sort(self.trade_date_col)[self.trade_date_col].to_list()
+        _next_map = {_pd_dates[i]: _pd_dates[i + 1] for i in range(len(_pd_dates) - 1)}
         df_result = df_result.with_columns(
-            pl.col(self.trade_date_col).shift(-1) 
-        )
+            pl.col(self.trade_date_col).replace_strict(_next_map, default=None).alias(self.trade_date_col)
+        ).filter(pl.col(self.trade_date_col).is_not_null())
         
         if df_result.height == 0:
             raise
@@ -1077,8 +1082,8 @@ class FactorAnalyzer():
         cum_nv = df_result["cum_ret_net_ls"].to_numpy()
         mean_ret = df_result.select(pl.col("ret_net_ls").mean()).item()
         mean_loss = (df_result.filter(pl.col("ret_net_ls") < 0).select(pl.col("ret_net_ls").mean()).item())
-        PL = mean_ret / mean_loss
-        ann_ret = cum_nv[-1]** (365.25 / self.days) - 1
+        PL = (mean_ret / mean_loss) if (mean_loss is not None and mean_loss != 0) else np.nan
+        ann_ret = (cum_nv[-1] ** (365.25 / self.days) - 1) if (cum_nv is not None and len(cum_nv) > 0 and cum_nv[-1] > 0 and self.days > 0) else np.nan
 
         vol = (df_result.select(pl.col("ret_net_ls").std(ddof=1)).item()) * np.sqrt(annual_factor)
         if np.isnan(vol):
@@ -1227,8 +1232,8 @@ class FactorAnalyzer():
         cum_nv = df_result[f"cum_ret_net_{self.bins}"].to_numpy()
         mean_ret_l = df_result.select(pl.col(f"ret_net_{self.bins}").mean()).item()
         mean_loss = (df_result.filter(pl.col(f"ret_net_{self.bins}") < 0).select(pl.col(f"ret_net_{self.bins}").mean()).item())
-        PL = mean_ret_l / mean_loss
-        ann_ret = cum_nv[-1]** (365.25 / self.days) - 1
+        PL = (mean_ret_l / mean_loss) if (mean_loss is not None and mean_loss != 0) else np.nan
+        ann_ret = (cum_nv[-1] ** (365.25 / self.days) - 1) if (cum_nv is not None and len(cum_nv) > 0 and cum_nv[-1] > 0 and self.days > 0) else np.nan
         vol = (df_result.select(pl.col(f"ret_net_{self.bins}").std(ddof=1)).item()) * np.sqrt(annual_factor)
         if np.isnan(vol):
             vol = (df_result.select(pl.col(f"ret_{self.bins}").std(ddof=0)).item()) * np.sqrt(annual_factor)
@@ -1266,8 +1271,8 @@ class FactorAnalyzer():
         cum_nv = df_result["cum_ret_net_s_1"].to_numpy()
         mean_ret_s = df_result.select(pl.col("ret_net_s_1").mean()).item()
         mean_loss = (df_result.filter(pl.col("ret_net_s_1") < 0).select(pl.col("ret_net_s_1").mean()).item())
-        PL = mean_ret_s / mean_loss
-        ann_ret = cum_nv[-1]** (365.25 / self.days) - 1
+        PL = (mean_ret_s / mean_loss) if (mean_loss is not None and mean_loss != 0) else np.nan
+        ann_ret = (cum_nv[-1] ** (365.25 / self.days) - 1) if (cum_nv is not None and len(cum_nv) > 0 and cum_nv[-1] > 0 and self.days > 0) else np.nan
         vol = (df_result.select(pl.col("ret_net_s_1").std(ddof=1)).item()) * np.sqrt(annual_factor)
         if np.isnan(vol):
             vol = (df_result.select(pl.col("ret_net_s_1").std(ddof=0)).item()) * np.sqrt(annual_factor)
@@ -1323,7 +1328,11 @@ class FactorAnalyzer():
     
     def calc_stats_for_horizon(self,args):
         period, base_df_path = args
-        df = _load_worker_df(base_df_path).clone()
+        # E1: treat factor NaN as null so dense-rank / pl.corr skip missing values pairwise
+        # while keeping full grid rows intact for price shift(-period) forward returns.
+        df = _load_worker_df(base_df_path).clone().with_columns(
+            pl.col(self.factor_name).fill_nan(None)
+        )
         
         corr = df.with_columns([
             pl.col(self.factor_name).rank("dense").over(self.trade_date_col).alias("factor_rank")
@@ -2004,6 +2013,39 @@ class FactorAnalyzer():
             raise
         return df.filter(dates_4_mask), df_result, dates_4, rebalance_dates
     
+    def calc_stats_for_horizons(self, horizons=None):
+        """Compute IC statistics for multiple return horizons without calling ``run()``.
+
+        Reuses :meth:`calc_stats_for_horizon` sequentially on ``self.base_df`` (which
+        already includes ``fac_shift``), so it works even when ``rebalance_periods``
+        is empty. Returns ``{horizon: calc_stats_for_horizon_result}``.
+        """
+        if horizons is None:
+            horizons_list = list(self.return_horizons)
+        elif isinstance(horizons, int):
+            horizons_list = [horizons]
+        else:
+            horizons_list = list(horizons)
+
+        results = {}
+        if not horizons_list:
+            return results
+
+        base_df = self.base_df.clone().with_columns(
+            pl.col(self.trade_date_col).cast(pl.Datetime)
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base_df_path = f"{tmp_dir}/base_df.arrow"
+            arrow_table = base_df.to_arrow()
+            with pa.OSFile(base_df_path, "wb") as sink:
+                writer = pa.RecordBatchFileWriter(sink, arrow_table.schema)
+                writer.write_table(arrow_table)
+                writer.close()
+            for h in horizons_list:
+                results[h] = self.calc_stats_for_horizon((h, base_df_path))
+
+        return results
+
     def run_stats_parallel(self):
         def _dispatch(task):
             task_type, args = task
